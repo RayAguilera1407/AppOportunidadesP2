@@ -22,10 +22,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,14 +68,26 @@ fun DetalleScreen(id: Long, alVolver: () -> Unit, alEditar: (Long) -> Unit) {
     val resultado by vm.resultado.collectAsState()
     val puedeCerrar by vm.puedeCerrar.collectAsState()
     val esSupervisor by vm.esSupervisor.collectAsState()
+    val puedeAsignar by vm.puedeAsignar.collectAsState()
+    val esCoordinador by vm.esCoordinador.collectAsState()
     val ejecutivos by vm.ejecutivos.collectAsState()
     val errSeguimiento by vm.erroresSeguimiento.collectAsState()
     val errResultado by vm.erroresResultado.collectAsState()
+    val envio by vm.envio.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
     var dialogoSeguimiento by remember { mutableStateOf(false) }
     var dialogoResultado by remember { mutableStateOf(false) }
     var confirmarEliminar by remember { mutableStateOf(false) }
     var confirmarCierre by remember { mutableStateOf(false) }
     var seguimientoPorEliminar by remember { mutableStateOf<Seguimiento?>(null) }
+
+    // Aviso del envío a la API (éxito o error)
+    LaunchedEffect(envio.mensaje) {
+        envio.mensaje?.let {
+            snackbar.showSnackbar(it)
+            vm.mensajeEnvioMostrado()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -85,7 +100,8 @@ fun DetalleScreen(id: Long, alVolver: () -> Unit, alEditar: (Long) -> Unit) {
                     IconButton(onClick = { confirmarEliminar = true }) { Icon(Icons.Default.Delete, contentDescription = "Eliminar") }
                 }
             )
-        }
+        },
+        snackbarHost = { SnackbarHost(snackbar) }
     ) { pad ->
         val o = oportunidad
         if (o == null) {
@@ -145,17 +161,23 @@ fun DetalleScreen(id: Long, alVolver: () -> Unit, alEditar: (Long) -> Unit) {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Selector("Estado", EstadoOportunidad.values().toList(), o.estado, { it.etiqueta }) { vm.cambiarEstado(it) }
+                    if (o.fechaCierre == null) {
+                        Selector("Estado", EstadoOportunidad.values().toList(), o.estado, { it.etiqueta }) { vm.cambiarEstado(it) }
+                    } else {
+                        Text("Estado bloqueado: la oportunidad está cerrada")
+                    }
                 }
             }
-            if (esSupervisor) {
+            if (puedeAsignar) {
                 item {
-                    Seccion("Supervisión") {
-                        Selector("Prioridad", Prioridad.values().toList(), o.prioridad, { it.etiqueta }) { vm.cambiarPrioridad(it) }
+                    Seccion(if (esSupervisor) "Supervisión" else "Coordinación") {
+                        if (esSupervisor) {
+                            Selector("Prioridad", Prioridad.values().toList(), o.prioridad, { it.etiqueta }) { vm.cambiarPrioridad(it) }
+                        }
                         Selector(
                             "Responsable",
                             ejecutivos.map { it.id },
-                            o.responsableId ?: -1L,
+                            o.responsableId,
                             { execId -> ejecutivos.firstOrNull { it.id == execId }?.nombre ?: "Sin asignar" }
                         ) { vm.reasignar(it) }
                     }
@@ -186,20 +208,17 @@ fun DetalleScreen(id: Long, alVolver: () -> Unit, alEditar: (Long) -> Unit) {
                             }
                         }
                     }
-                    if (cerrada) {
-                        Text("Oportunidad cerrada", color = MaterialTheme.colorScheme.secondary)
-                        OutlinedButton(onClick = vm::reabrir) { Text("Reabrir oportunidad") }
-                    } else {
-                        OutlinedButton(onClick = { confirmarCierre = true }, enabled = puedeCerrar) {
-                            Text("Cerrar oportunidad")
-                        }
-                        if (!puedeCerrar) {
-                            Text(
-                                "Para cerrar: descártala, o confirma la participación y registra el resultado.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
+                    // Envío de datos a la API externa con Retrofit (POST)
+                    OutlinedButton(onClick = vm::enviarAlCatalogo, enabled = !envio.enviando) {
+                        Text(if (envio.enviando) "Enviando…" else "Enviar al catálogo (API)")
                     }
+                    AccionesCierre(
+                        cerrada = cerrada,
+                        esCoordinador = esCoordinador,
+                        puedeCerrar = puedeCerrar,
+                        alCerrar = { confirmarCierre = true },
+                        alReabrir = vm::reabrir
+                    )
                 }
             }
             resultado?.let { r ->
@@ -296,6 +315,42 @@ fun DetalleScreen(id: Long, alVolver: () -> Unit, alEditar: (Long) -> Unit) {
         ) { asistentes, contactosObt, inscripciones, evaluacion, observaciones ->
             vm.guardarResultado(asistentes, contactosObt, inscripciones, evaluacion, observaciones) {
                 dialogoResultado = false
+            }
+        }
+    }
+}
+
+/**
+ * Botones de cierre. Solo el COORDINADOR puede cerrar y reabrir; el resto ve un aviso.
+ * Es un composable sin estado propio para poder probarlo con pruebas de interfaz.
+ */
+@Composable
+fun AccionesCierre(
+    cerrada: Boolean,
+    esCoordinador: Boolean,
+    puedeCerrar: Boolean,
+    alCerrar: () -> Unit,
+    alReabrir: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            !esCoordinador -> Text(
+                if (cerrada) "Oportunidad cerrada"
+                else "Solo el coordinador de activaciones puede cerrar oportunidades.",
+                color = MaterialTheme.colorScheme.secondary
+            )
+            cerrada -> {
+                Text("Oportunidad cerrada", color = MaterialTheme.colorScheme.secondary)
+                OutlinedButton(onClick = alReabrir) { Text("Reabrir oportunidad") }
+            }
+            else -> {
+                OutlinedButton(onClick = alCerrar, enabled = puedeCerrar) { Text("Cerrar oportunidad") }
+                if (!puedeCerrar) {
+                    Text(
+                        "Para cerrar: descártala, o confirma la participación y registra el resultado.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
     }

@@ -2,10 +2,10 @@ package cl.duoc.activaciones.model
 
 import cl.duoc.activaciones.data.local.OportunidadEntity
 
-/** El ejecutivo ve solo sus oportunidades; el supervisor ve todas. */
+/** El ejecutivo ve solo sus oportunidades; supervisor y coordinador ven todas. */
 fun visibles(ops: List<OportunidadEntity>, usuario: Usuario?): List<OportunidadEntity> = when {
     usuario == null -> emptyList()
-    usuario.perfil == Perfil.SUPERVISOR -> ops
+    usuario.perfil.veTodas -> ops
     else -> ops.filter { it.responsableId == usuario.id }
 }
 

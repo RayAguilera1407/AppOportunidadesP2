@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.List
@@ -47,7 +48,9 @@ fun MenuScreen(
     alPerfil: () -> Unit,
     alPosts: () -> Unit,
     alSupervision: () -> Unit,
-    alEventos: () -> Unit
+    alEventos: () -> Unit,
+    alCatalogo: () -> Unit,
+    alPorCerrar: () -> Unit
 ) {
     val app = app()
     val vm: PrincipalViewModel = viewModel(
@@ -70,21 +73,26 @@ fun MenuScreen(
             Text("Gestión de oportunidades y activaciones", color = Color.White.copy(alpha = 0.9f))
             usuario?.let {
                 Text(
-                    "${it.perfil.name.lowercase().replaceFirstChar { c -> c.uppercase() }} · ${it.zona}",
+                    "${it.perfil.etiqueta} · ${it.zona}",
                     color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall
                 )
             }
         }
         OpcionMenu("Oportunidades", "Registrar, consultar y editar", Icons.Default.List, MaterialTheme.colorScheme.primary, alOportunidades)
+        // Bandeja de cierre: solo para el coordinador de activaciones
+        if (usuario?.perfil?.cierraOportunidades == true) {
+            OpcionMenu("Por cerrar", "Oportunidades listas para el cierre", Icons.Default.Check, MaterialTheme.colorScheme.secondary, alPorCerrar)
+        }
         OpcionMenu("Alertas", "${alertas.total} pendientes", Icons.Default.Notifications, MaterialTheme.colorScheme.secondary, alAlertas)
         OpcionMenu("Organizaciones", "Empresas, instituciones y contactos", Icons.Default.Home, MaterialTheme.colorScheme.primary, alOrganizaciones)
         // Solo el supervisor ve la supervisión general
         if (usuario?.perfil == Perfil.SUPERVISOR) {
             OpcionMenu("Supervisión", "Resumen por estado, prioridad y responsable", Icons.Default.Info, MaterialTheme.colorScheme.secondary, alSupervision)
         }
-        OpcionMenu("Catálogo de eventos", "Consulta de eventos externos (API REST)", Icons.Default.Search, MaterialTheme.colorScheme.primary, alEventos)
-        OpcionMenu("Mi perfil", "Datos de la cuenta y sesión", Icons.Default.Person, MaterialTheme.colorScheme.secondary, alPerfil)
-        OpcionMenu("Posts (API REST)", "Consumo de API con Retrofit", Icons.Default.Info, MaterialTheme.colorScheme.primary, alPosts)
+        OpcionMenu("Catálogo (API propia)", "Crear, editar y eliminar eventos con Retrofit", Icons.Default.Search, MaterialTheme.colorScheme.primary, alCatalogo)
+        OpcionMenu("Eventos externos", "Consulta de eventos externos (API REST)", Icons.Default.Search, MaterialTheme.colorScheme.secondary, alEventos)
+        OpcionMenu("Mi perfil", "Datos de la cuenta y sesión", Icons.Default.Person, MaterialTheme.colorScheme.primary, alPerfil)
+        OpcionMenu("Posts (API REST)", "Consumo de API con Retrofit", Icons.Default.Info, MaterialTheme.colorScheme.secondary, alPosts)
     }
 }
 

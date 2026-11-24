@@ -3,10 +3,12 @@ package cl.duoc.activaciones.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cl.duoc.activaciones.data.local.OportunidadEntity
+import cl.duoc.activaciones.data.repository.EventoCatalogoRepository
 import cl.duoc.activaciones.data.repository.OportunidadRepository
 import cl.duoc.activaciones.data.repository.Repositorio
 import cl.duoc.activaciones.model.Contacto
 import cl.duoc.activaciones.model.DIA_MS
+import cl.duoc.activaciones.model.EnvioCatalogo
 import cl.duoc.activaciones.model.EstadoOportunidad
 import cl.duoc.activaciones.model.Organizacion
 import cl.duoc.activaciones.model.Perfil
@@ -17,6 +19,7 @@ import cl.duoc.activaciones.model.Seguimiento
 import cl.duoc.activaciones.model.SeguimientoErrores
 import cl.duoc.activaciones.model.TipoAccion
 import cl.duoc.activaciones.model.Usuario
+import cl.duoc.activaciones.model.aEventoCatalogo
 import cl.duoc.activaciones.model.visibles
 import cl.duoc.activaciones.util.Sesion
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -37,7 +41,8 @@ class DetalleViewModel(
     private val repo: Repositorio,
     private val oportunidadRepo: OportunidadRepository,
     sesion: Sesion,
-    private val id: Long
+    private val id: Long,
+    private val catalogoRepo: EventoCatalogoRepository = EventoCatalogoRepository()
 ) : ViewModel() {
 
     private fun <T> Flow<T>.estado(inicial: T): StateFlow<T> =
@@ -47,12 +52,19 @@ class DetalleViewModel(
         .flatMapLatest { uid -> if (uid == null) flowOf<Usuario?>(null) else repo.usuario(uid) }
         .estado(null)
 
+    /** Solo el supervisor ajusta la prioridad. */
     val esSupervisor: StateFlow<Boolean> = usuario.map { it?.perfil == Perfil.SUPERVISOR }.estado(false)
+
+    /** Supervisor y coordinador pueden asignar o cambiar el responsable. */
+    val puedeAsignar: StateFlow<Boolean> = usuario.map { it?.perfil?.asignaResponsable == true }.estado(false)
+
+    /** Solo el coordinador cierra y reabre oportunidades. */
+    val esCoordinador: StateFlow<Boolean> = usuario.map { it?.perfil?.cierraOportunidades == true }.estado(false)
 
     val ejecutivos: StateFlow<List<Usuario>> =
         repo.usuarios().map { l -> l.filter { it.perfil == Perfil.EJECUTIVO } }.estado(emptyList())
 
-    /** Si la oportunidad no es del usuario (y no es supervisor), llega null. */
+    /** Si la oportunidad no es del usuario (y no ve todas), llega null. */
     val oportunidad: StateFlow<OportunidadEntity?> =
         combine(oportunidadRepo.oportunidad(id), usuario) { o, u ->
             o?.takeIf { visibles(listOf(it), u).isNotEmpty() }
@@ -100,9 +112,46 @@ class DetalleViewModel(
         else -> null
     }
 
+    // ---------- Envío a la API externa (Retrofit) ----------
+    private val _envio = MutableStateFlow(EnvioCatalogo())
+    val envio: StateFlow<EnvioCatalogo> = _envio.asStateFlow()
+
+    fun mensajeEnvioMostrado() = _envio.update { it.copy(mensaje = null) }
+
+    /**
+     * Manda la oportunidad a la API del catálogo con un POST (Retrofit) y deja constancia
+     * en el historial. Si la API no responde, avisa sin cerrar la pantalla.
+     */
+    fun enviarAlCatalogo() {
+        val o = oportunidad.value ?: return
+        if (_envio.value.enviando) return
+        val evento = o.aEventoCatalogo()
+        if (evento == null) {
+            _envio.value = EnvioCatalogo(mensaje = "La oportunidad no tiene fecha de inicio: edítala antes de enviarla.")
+            return
+        }
+        _envio.value = EnvioCatalogo(enviando = true)
+        viewModelScope.launch {
+            try {
+                val guardado = catalogoRepo.guardar(evento)
+                oportunidadRepo.agregarSeguimiento(
+                    Seguimiento(
+                        oportunidadId = id, tipoAccion = TipoAccion.SEGUIMIENTO,
+                        fechaHora = System.currentTimeMillis(),
+                        resultado = "Enviada al catálogo externo (API) con id ${guardado.id}"
+                    )
+                )
+                _envio.value = EnvioCatalogo(mensaje = "Enviada al catálogo externo (id ${guardado.id})")
+            } catch (e: Exception) {
+                _envio.value = EnvioCatalogo(mensaje = "No se pudo enviar: revisa que el servidor esté encendido.")
+            }
+        }
+    }
+
     // ---------- Acciones ----------
     fun cambiarEstado(nuevo: EstadoOportunidad) {
         val actual = oportunidad.value ?: return
+        if (actual.fechaCierre != null) return
         viewModelScope.launch { oportunidadRepo.cambiarEstado(actual, nuevo) }
     }
 
@@ -113,10 +162,10 @@ class DetalleViewModel(
         viewModelScope.launch { oportunidadRepo.guardar(actual.copy(prioridad = nueva)) }
     }
 
-    /** Solo el supervisor reasigna el responsable. */
+    /** Supervisor y coordinador reasignan el responsable. */
     fun reasignar(nuevoResponsableId: Long) {
         val actual = oportunidad.value ?: return
-        if (!esSupervisor.value || actual.responsableId == nuevoResponsableId) return
+        if (!puedeAsignar.value || actual.responsableId == nuevoResponsableId) return
         viewModelScope.launch { oportunidadRepo.guardar(actual.copy(responsableId = nuevoResponsableId)) }
     }
 
@@ -144,7 +193,7 @@ class DetalleViewModel(
                     fechaProximoSeguimiento = dias.toIntOrNull()?.let { ahora + it * DIA_MS }
                 )
             )
-            // NUEVO: la gestión hace avanzar el estado según el flujo del diagrama
+            // La gestión hace avanzar el estado según el flujo del diagrama
             estadoSugerido(tipo, o.estado)?.let { oportunidadRepo.cambiarEstado(o, it) }
             alExito()
         }
@@ -166,7 +215,7 @@ class DetalleViewModel(
 
     fun guardarResultado(
         asistentes: String, contactos: String, inscripciones: String,
-        evaluacion: String, observaciones: String, alExito: () -> Unit   // NUEVO: observaciones
+        evaluacion: String, observaciones: String, alExito: () -> Unit
     ) {
         val o = oportunidad.value ?: return
         if (o.fechaCierre != null || o.estado != EstadoOportunidad.PARTICIPACION_CONFIRMADA) return
@@ -186,7 +235,7 @@ class DetalleViewModel(
                     contactosObtenidos = contactos.toIntOrNull() ?: 0,
                     inscripciones = inscripciones.toIntOrNull() ?: 0,
                     evaluacion = evaluacion.trim(),
-                    observaciones = observaciones.trim()                  // NUEVO
+                    observaciones = observaciones.trim()
                 )
             )
             alExito()
@@ -198,34 +247,6 @@ class DetalleViewModel(
         viewModelScope.launch { oportunidadRepo.eliminarSeguimiento(s.id) }
     }
 
-    fun guardarResultado(
-        asistentes: String, contactos: String, inscripciones: String,
-        evaluacion: String, alExito: () -> Unit
-    ) {
-        val o = oportunidad.value ?: return
-        if (o.fechaCierre != null || o.estado != EstadoOportunidad.PARTICIPACION_CONFIRMADA) return
-        val err = ResultadoErrores(
-            asistentes = errorEntero(asistentes, obligatorio = true),
-            contactos = errorEntero(contactos),
-            inscripciones = errorEntero(inscripciones),
-            evaluacion = if (evaluacion.isBlank()) "Indica el impacto o la evaluación" else null
-        )
-        _erroresResultado.value = err
-        if (err.hayErrores) return
-        viewModelScope.launch {
-            oportunidadRepo.guardarResultado(
-                ResultadoActivacion(
-                    oportunidadId = id,
-                    asistentes = asistentes.toInt(),
-                    contactosObtenidos = contactos.toIntOrNull() ?: 0,
-                    inscripciones = inscripciones.toIntOrNull() ?: 0,
-                    evaluacion = evaluacion.trim()
-                )
-            )
-            alExito()
-        }
-    }
-
     fun eliminar(alTerminar: () -> Unit) {
         val actual = oportunidad.value ?: return
         viewModelScope.launch {
@@ -234,13 +255,16 @@ class DetalleViewModel(
         }
     }
 
+    /** Solo el coordinador cierra, y solo si se cumple la regla de cierre. */
     fun cerrar() {
-        if (!puedeCerrar.value) return
+        if (!esCoordinador.value || !puedeCerrar.value) return
         val actual = oportunidad.value ?: return
         viewModelScope.launch { oportunidadRepo.cerrar(actual) }
     }
 
+    /** Solo el coordinador reabre. */
     fun reabrir() {
+        if (!esCoordinador.value) return
         val actual = oportunidad.value ?: return
         viewModelScope.launch { oportunidadRepo.reabrir(actual) }
     }

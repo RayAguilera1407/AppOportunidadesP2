@@ -63,9 +63,28 @@ class Repositorio(private val db: AppDatabase) {
         )
     }
 
-    /** Datos ficticios para poder probar la app apenas se instala. */
+    /**
+     * Datos ficticios para poder probar la app apenas se instala.
+     * El coordinador se asegura aparte, para que también aparezca en instalaciones que ya tenían datos.
+     */
     suspend fun sembrarSiVacio() {
-        if (usuarios.contar() > 0) return
+        if (usuarios.contar() == 0) sembrarDatosDemo()
+        asegurarCoordinadorDemo()
+    }
+
+    /** Crea coordinador@demo.cl (clave 1234) si todavía no existe. */
+    private suspend fun asegurarCoordinadorDemo() {
+        if (usuarios.porCorreo(CORREO_COORDINADOR) == null) {
+            usuarios.insertar(
+                Usuario(
+                    nombre = "Andrea Pizarro", correo = CORREO_COORDINADOR, clave = hash("1234"),
+                    perfil = Perfil.COORDINADOR, zona = "Nacional"
+                )
+            )
+        }
+    }
+
+    private suspend fun sembrarDatosDemo() {
         val hoy = System.currentTimeMillis()
         val claveDemo = hash("1234")
         db.withTransaction {
@@ -116,5 +135,9 @@ class Repositorio(private val db: AppDatabase) {
         if (usuarios.porCorreo(correo) != null) return false
         usuarios.insertar(u.copy(correo = correo, clave = hash(u.clave)))
         return true
+    }
+
+    private companion object {
+        const val CORREO_COORDINADOR = "coordinador@demo.cl"
     }
 }
