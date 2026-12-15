@@ -19,7 +19,6 @@ import cl.duoc.activaciones.ui.components.vmFactory
 import cl.duoc.activaciones.ui.screen.AlertasScreen
 import cl.duoc.activaciones.ui.screen.DetalleScreen
 import cl.duoc.activaciones.ui.screen.EventoCatalogoScreen
-import cl.duoc.activaciones.ui.screen.EventosExternosScreen
 import cl.duoc.activaciones.ui.screen.ListaOportunidadesScreen
 import cl.duoc.activaciones.ui.screen.LoginScreen
 import cl.duoc.activaciones.ui.screen.MenuScreen
@@ -28,12 +27,10 @@ import cl.duoc.activaciones.ui.screen.OrganizacionDetalleScreen
 import cl.duoc.activaciones.ui.screen.OrganizacionesScreen
 import cl.duoc.activaciones.ui.screen.PerfilScreen
 import cl.duoc.activaciones.ui.screen.PorCerrarScreen
-import cl.duoc.activaciones.ui.screen.PostScreen
 import cl.duoc.activaciones.ui.screen.QrScannerScreen
 import cl.duoc.activaciones.ui.screen.RegistroScreen
 import cl.duoc.activaciones.ui.screen.ResumenScreen
 import cl.duoc.activaciones.ui.screen.SupervisionScreen
-import cl.duoc.activaciones.viewmodel.PostViewModel
 import cl.duoc.activaciones.viewmodel.UsuarioViewModel
 
 object Rutas {
@@ -49,11 +46,9 @@ object Rutas {
     const val REGISTRO = "registro"
     const val RESUMEN = "resumen"
     const val QR = "qr_scanner"
-    const val POSTS = "posts"
-    const val SUPERVISION = "supervision"
-    const val EVENTOS = "eventos_externos"
-    const val CATALOGO = "catalogo_eventos"   // CRUD contra la API propia (Retrofit)
     const val POR_CERRAR = "por_cerrar"       // bandeja del coordinador
+    const val SUPERVISION = "supervision"
+    const val CATALOGO = "catalogo_eventos"
 
     fun form(id: Long = 0) = "oportunidad_form/$id"
     fun detalle(id: Long) = "oportunidad_detalle/$id"
@@ -119,11 +114,8 @@ fun AppNavigation() {
                 alAlertas = { nav.navigate(Rutas.ALERTAS) },
                 alOrganizaciones = { nav.navigate(Rutas.ORGANIZACIONES) },
                 alPerfil = { nav.navigate(Rutas.PERFIL) },
-                alPosts = { nav.navigate(Rutas.POSTS) },
                 alSupervision = { nav.navigate(Rutas.SUPERVISION) },
-                alEventos = { nav.navigate(Rutas.EVENTOS) },
-                alCatalogo = { nav.navigate(Rutas.CATALOGO) },
-                alPorCerrar = { nav.navigate(Rutas.POR_CERRAR) }
+                alCatalogo = { nav.navigate(Rutas.CATALOGO) }
             )
         }
         composable(Rutas.LISTA) {
@@ -181,9 +173,6 @@ fun AppNavigation() {
         }
 
         composable(Rutas.SUPERVISION) { SupervisionScreen(alVolver = { nav.popBackStack() }) }
-        composable(Rutas.EVENTOS) { EventosExternosScreen(alVolver = { nav.popBackStack() }) }
-
-        // Catálogo de eventos con CRUD completo contra la API propia (Retrofit)
         composable(Rutas.CATALOGO) { EventoCatalogoScreen(alVolver = { nav.popBackStack() }) }
 
         // Bandeja del coordinador: oportunidades listas para cerrar
@@ -191,10 +180,7 @@ fun AppNavigation() {
             PorCerrarScreen(alVolver = { nav.popBackStack() }, alAbrir = { nav.navigate(Rutas.detalle(it)) })
         }
 
-        // Guía 14: consumo de API REST con Retrofit
-        composable(Rutas.POSTS) {
-            val postViewModel: PostViewModel = viewModel()
-            PostScreen(viewModel = postViewModel)
-        }
+
+
     }
 }
